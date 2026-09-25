@@ -1,0 +1,31 @@
+Ambiguous target name; provide unique id:
+    Record #  Epoch-yr  >MATCH DESIG<  Primary Desig  Name  
+    --------  --------  -------------  -------------  -------------------------
+    90000742    1995    73P-B          73P-B           Schwassmann-Wachmann 3
+    90000743    2001    73P-B          73P-B           Schwassmann-Wachmann 3
+    90000744    2006    73P-B          73P-B           Schwassmann-Wachmann 3
+    90000793    2006    73P-BA         73P-BA          Schwassmann-Wachmann 3
+    90000794    2006    73P-BB         73P-BB          Schwassmann-Wachmann 3
+    90000795    2006    73P-BC         73P-BC          Schwassmann-Wachmann 3
+    90000796    2006    73P-BD         73P-BD          Schwassmann-Wachmann 3
+    90000797    2006    73P-BE         73P-BE          Schwassmann-Wachmann 3
+    90000798    2006    73P-BF         73P-BF          Schwassmann-Wachmann 3
+    90000799    2006    73P-BG         73P-BG          Schwassmann-Wachmann 3
+    90000800    2006    73P-BH         73P-BH          Schwassmann-Wachmann 3
+    90000801    2006    73P-BI         73P-BI          Schwassmann-Wachmann 3
+    90000802    2006    73P-BJ         73P-BJ          Schwassmann-Wachmann 3
+    90000803    2006    73P-BK         73P-BK          Schwassmann-Wachmann 3
+    90000804    2006    73P-BL         73P-BL          Schwassmann-Wachmann 3
+    90000805    2006    73P-BM         73P-BM          Schwassmann-Wachmann 3
+    90000806    2006    73P-BN         73P-BN          Schwassmann-Wachmann 3
+    90000807    2006    73P-BO         73P-BO          Schwassmann-Wachmann 3
+    90000808    2006    73P-BP         73P-BP          Schwassmann-Wachmann 3
+    90000809    2006    73P-BQ         73P-BQ          Schwassmann-Wachmann 3
+    90000810    2006    73P-BR         73P-BR          Schwassmann-Wachmann 3
+    90000811    2006    73P-BS         73P-BS          Schwassmann-Wachmann 3
+    90000812    2017    73P-BT         73P-BT          Schwassmann-Wachmann 3
+    90000813    2022    73P-BU         73P-BU          Schwassmann-Wachmann 3
+    90000814    2022    73P-BV         73P-BV          Schwassmann-Wachmann 3
+    90000815    2022    73P-BW         73P-BW          Schwassmann-Wachmann 3
+    90000816    2022    73P-BX         73P-BX          Schwassmann-Wachmann 3
+    90000817    2022    73P-BY         73P-BY          Schwassmann-Wachmann 3

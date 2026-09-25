@@ -1,0 +1,170 @@
+"""Offline tests against recorded Horizons responses."""
+
+from __future__ import annotations
+
+import pathlib
+from datetime import datetime
+
+import pytest
+from astropy.table import Table
+
+from skypath.horizons import (
+    count_points,
+    has_fragment_suffix,
+    looks_like_comet,
+    normalize,
+    parse_ambiguity_table,
+    rank_by_epoch,
+    select_exact,
+)
+
+FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+
+
+def fixture(name: str) -> str:
+    return (FIXTURES / name).read_text()
+
+
+class TestParseAmbiguityTable:
+    def test_parses_designation_layout(self):
+        candidates = parse_ambiguity_table(fixture("ambiguous_29P.txt"))
+        assert len(candidates) == 7
+        first = candidates[0]
+        assert first.record == "90000390"
+        assert first.epoch_year == 1908
+        assert first.designation == "29P"
+        assert first.name == "Schwassmann-Wachmann 1"
+
+    def test_parses_name_layout_with_match_column_in_other_position(self):
+        # The name search puts ">MATCH NAME<" fourth rather than third, so
+        # positional parsing would read the wrong column here.
+        candidates = parse_ambiguity_table(fixture("ambiguous_name_Smith.txt"))
+        assert [c.designation for c in candidates] == ["Smith", "Smith"]
+        assert [c.primary_desig for c in candidates] == ["1980 RN1", "C/2019 K7"]
+
+    def test_tolerates_missing_epoch_year(self):
+        candidates = parse_ambiguity_table(fixture("ambiguous_name_Smith.txt"))
+        assert candidates[0].record == "3351"
+        assert candidates[0].epoch_year is None
+        assert candidates[1].epoch_year == 2021
+
+    def test_returns_empty_for_unrelated_message(self):
+        assert parse_ambiguity_table("Horizons Error: no ephemeris") == ()
+
+
+class TestSelectExact:
+    def test_73P_excludes_fragments(self):
+        """The bug this package exists to fix.
+
+        Horizons prefix-matches, so "73P" returns 77 fragment records
+        alongside the 7 for the comet itself. Ranking the unfiltered table by
+        epoch proximity picks 73P-BU (epoch 2022) over the parent (2020).
+        """
+        candidates = parse_ambiguity_table(fixture("ambiguous_73P.txt"))
+        assert len(candidates) == 84
+
+        exact = select_exact(candidates, "73P")
+        assert len(exact) == 7
+        assert {c.designation for c in exact} == {"73P"}
+        assert "73P-BU" not in {c.designation for c in candidates if c in exact}
+
+    def test_73P_ranked_choice_is_the_parent_comet(self):
+        candidates = parse_ambiguity_table(fixture("ambiguous_73P.txt"))
+        best = rank_by_epoch(select_exact(candidates, "73P"), datetime(2026, 11, 13))[0]
+        assert best.designation == "73P"
+        assert best.record == "90000740"
+        assert best.epoch_year == 2020
+
+    def test_unfiltered_ranking_would_pick_the_wrong_object(self):
+        """Guards against reintroducing the original behaviour."""
+        candidates = parse_ambiguity_table(fixture("ambiguous_73P.txt"))
+        wrong = rank_by_epoch(candidates, datetime(2026, 11, 13))[0]
+        assert wrong.designation == "73P-BU"
+
+    def test_73P_B_excludes_its_own_sub_fragments(self):
+        candidates = parse_ambiguity_table(fixture("ambiguous_73P-B.txt"))
+        assert len(candidates) == 28
+        exact = select_exact(candidates, "73P-B")
+        assert {c.designation for c in exact} == {"73P-B"}
+        assert len(exact) == 3
+
+    def test_match_is_case_insensitive(self):
+        candidates = parse_ambiguity_table(fixture("ambiguous_73P.txt"))
+        assert len(select_exact(candidates, "73p")) == 7
+
+
+class TestRankByEpoch:
+    def test_anchors_to_requested_date_not_today(self):
+        candidates = parse_ambiguity_table(fixture("ambiguous_29P.txt"))
+        # Apparitions on record: 1908 1925 1941 1957 1974 2007 2022
+        best_1950 = rank_by_epoch(candidates, datetime(1950, 1, 1))[0]
+        best_2026 = rank_by_epoch(candidates, datetime(2026, 1, 1))[0]
+        assert best_1950.epoch_year == 1957
+        assert best_2026.epoch_year == 2022
+
+    def test_candidates_without_epoch_sort_last(self):
+        candidates = parse_ambiguity_table(fixture("ambiguous_name_Smith.txt"))
+        ranked = rank_by_epoch(candidates, datetime(2026, 1, 1))
+        assert ranked[-1].epoch_year is None
+
+
+class TestDesignationHeuristics:
+    @pytest.mark.parametrize(
+        "designation",
+        ["73P", "73P-C", "29P", "1P", "3I", "P/2020 MK4", "C/2019 K7", "D/1993 F2"],
+    )
+    def test_recognises_comets(self, designation):
+        assert looks_like_comet(designation)
+
+    @pytest.mark.parametrize("designation", ["433", "2001 RB85", "Eros", "Ceres"])
+    def test_rejects_non_comets(self, designation):
+        assert not looks_like_comet(designation)
+
+    def test_detects_fragment_suffix(self):
+        assert has_fragment_suffix("73P-C")
+        assert has_fragment_suffix("73P-BU")
+        assert not has_fragment_suffix("73P")
+
+
+class TestCountPoints:
+    def test_counts_inclusive_endpoints(self):
+        assert count_points(datetime(2026, 1, 1, 0, 0), datetime(2026, 1, 1, 0, 10), "1m") == 11
+
+    @pytest.mark.parametrize("step", ["1x", "m", "", "-1m", "0m"])
+    def test_rejects_malformed_step(self, step):
+        with pytest.raises(ValueError):
+            count_points(datetime(2026, 1, 1), datetime(2026, 1, 2), step)
+
+    def test_rejects_reversed_range(self):
+        with pytest.raises(ValueError):
+            count_points(datetime(2026, 1, 2), datetime(2026, 1, 1), "1m")
+
+    def test_large_range_is_counted_not_truncated(self):
+        assert count_points(datetime(2026, 1, 1), datetime(2027, 1, 1), "1m") > 500_000
+
+
+class TestNormalize:
+    def test_comet_uses_total_magnitude(self):
+        raw = Table.read(FIXTURES / "eph_comet_90000395.ecsv").to_pandas()
+        out = normalize(raw)
+        assert out["mag_kind"].iloc[0] == "T"
+        assert out["mag"].notna().all()
+
+    def test_asteroid_uses_v_magnitude(self):
+        raw = Table.read(FIXTURES / "eph_asteroid_433.ecsv").to_pandas()
+        out = normalize(raw)
+        assert out["mag_kind"].iloc[0] == "V"
+        assert out["mag"].notna().all()
+
+    def test_ellipse_comes_from_quantity_37_not_ra_dec_sigmas(self):
+        raw = Table.read(FIXTURES / "eph_comet_90000395.ecsv").to_pandas()
+        out = normalize(raw)
+        assert out["smaa_arcsec"].iloc[0] == pytest.approx(0.123, abs=1e-3)
+        assert out["smia_arcsec"].iloc[0] == pytest.approx(0.022, abs=1e-3)
+        assert out["theta_deg"].iloc[0] == pytest.approx(-27.428, abs=1e-3)
+        # The axis-aligned box the old code drew is a different, rounder shape.
+        assert out["ra_3sigma"].iloc[0] != out["smaa_arcsec"].iloc[0]
+
+    def test_carries_targetname(self):
+        raw = Table.read(FIXTURES / "eph_comet_90000395.ecsv").to_pandas()
+        assert "Schwassmann-Wachmann" in normalize(raw).attrs["targetname"]

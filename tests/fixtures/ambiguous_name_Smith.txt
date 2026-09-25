@@ -1,0 +1,5 @@
+Ambiguous target name; provide unique id:
+    Record #  Epoch-yr  Primary Desig  >MATCH NAME<
+    --------  --------  -------------  -------------------------
+        3351            1980 RN1        Smith
+    90004552    2021    C/2019 K7       Smith

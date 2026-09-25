@@ -1,0 +1,10 @@
+Ambiguous target name; provide unique id:
+    Record #  Epoch-yr  >MATCH DESIG<  Primary Desig  Name  
+    --------  --------  -------------  -------------  -------------------------
+    90000390    1908    29P            29P             Schwassmann-Wachmann 1
+    90000391    1925    29P            29P             Schwassmann-Wachmann 1
+    90000392    1941    29P            29P             Schwassmann-Wachmann 1
+    90000393    1957    29P            29P             Schwassmann-Wachmann 1
+    90000394    1974    29P            29P             Schwassmann-Wachmann 1
+    90000395    2007    29P            29P             Schwassmann-Wachmann 1
+    90000396    2022    29P            29P             Schwassmann-Wachmann 1

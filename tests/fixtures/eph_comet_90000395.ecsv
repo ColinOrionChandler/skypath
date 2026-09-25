@@ -1,0 +1,28 @@
+# %ECSV 1.0
+# ---
+# datatype:
+# - {name: targetname, unit: '---', datatype: string}
+# - {name: datetime_str, unit: '---', datatype: string}
+# - {name: datetime_jd, unit: d, datatype: float64}
+# - {name: M1, unit: mag, datatype: float64}
+# - {name: solar_presence, unit: '---', datatype: string}
+# - {name: k1, unit: '---', datatype: float64}
+# - {name: lunar_presence, unit: '---', datatype: string}
+# - {name: RA, unit: deg, datatype: float64}
+# - {name: DEC, unit: deg, datatype: float64}
+# - {name: RA_rate, unit: arcsec / h, datatype: float64}
+# - {name: DEC_rate, unit: arcsec / h, datatype: float64}
+# - {name: Tmag, unit: mag, datatype: float64}
+# - {name: Nmag, unit: mag, datatype: int64}
+# - {name: RA_3sigma, unit: arcsec, datatype: float64}
+# - {name: DEC_3sigma, unit: arcsec, datatype: float64}
+# - {name: SMAA_3sigma, unit: arcsec, datatype: float64}
+# - {name: SMIA_3sigma, unit: arcsec, datatype: float64}
+# - {name: Theta_3sigma, unit: deg, datatype: float64}
+# - {name: Area_3sigma, unit: arcsec2, datatype: float64}
+# - {name: true_anom, unit: deg, datatype: float64}
+# schema: astropy-2.0
+targetname datetime_str datetime_jd M1 solar_presence k1 lunar_presence RA DEC RA_rate DEC_rate Tmag Nmag RA_3sigma DEC_3sigma SMAA_3sigma SMIA_3sigma Theta_3sigma Area_3sigma true_anom
+"29P/Schwassmann-Wachmann 1" "2026-Nov-13 06:20" 2461357.763888889 10.1 "" 4.5 "" 188.0242 -10.81989 21.73965 -11.7995 17.944 "" 0.109 0.06 0.123 0.022 -27.428 0.0086503 182.72
+"29P/Schwassmann-Wachmann 1" "2026-Nov-13 06:21" 2461357.764583333 10.1 "" 4.5 "" 188.0243 -10.81994 21.73888 -11.7997 17.944 "" 0.109 0.06 0.123 0.022 -27.428 0.0086503 182.72
+"29P/Schwassmann-Wachmann 1" "2026-Nov-13 06:22" 2461357.765277778 10.1 "" 4.5 "" 188.0244 -10.82 21.7381 -11.7998 17.944 "" 0.109 0.06 0.123 0.022 -27.428 0.0086503 182.7201

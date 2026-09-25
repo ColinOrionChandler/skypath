@@ -1,0 +1,28 @@
+# %ECSV 1.0
+# ---
+# datatype:
+# - {name: targetname, unit: '---', datatype: string}
+# - {name: datetime_str, unit: '---', datatype: string}
+# - {name: datetime_jd, unit: d, datatype: float64}
+# - {name: H, unit: mag, datatype: float64}
+# - {name: G, unit: '---', datatype: float64}
+# - {name: solar_presence, unit: '---', datatype: string}
+# - {name: lunar_presence, unit: '---', datatype: string}
+# - {name: RA, unit: deg, datatype: float64}
+# - {name: DEC, unit: deg, datatype: float64}
+# - {name: RA_rate, unit: arcsec / h, datatype: float64}
+# - {name: DEC_rate, unit: arcsec / h, datatype: float64}
+# - {name: V, unit: mag, datatype: float64}
+# - {name: surfbright, unit: mag / arcsec2, datatype: float64}
+# - {name: RA_3sigma, unit: arcsec, datatype: float64}
+# - {name: DEC_3sigma, unit: arcsec, datatype: float64}
+# - {name: SMAA_3sigma, unit: arcsec, datatype: float64}
+# - {name: SMIA_3sigma, unit: arcsec, datatype: float64}
+# - {name: Theta_3sigma, unit: deg, datatype: float64}
+# - {name: Area_3sigma, unit: arcsec2, datatype: float64}
+# - {name: true_anom, unit: deg, datatype: float64}
+# schema: astropy-2.0
+targetname datetime_str datetime_jd H G solar_presence lunar_presence RA DEC RA_rate DEC_rate V surfbright RA_3sigma DEC_3sigma SMAA_3sigma SMIA_3sigma Theta_3sigma Area_3sigma true_anom
+"433 Eros (A898 PA)" "2026-Nov-13 06:20" 2461357.763888889 10.4 0.46 "" "" 264.76099 -26.02889 89.60719 5.234976 14.22 4.147 0.009 0.006 0.00921 0.00623 -12.289 0.0001802 160.5706
+"433 Eros (A898 PA)" "2026-Nov-13 06:21" 2461357.764583333 10.4 0.46 "" "" 264.76146 -26.02887 89.60952 5.234141 14.22 4.146 0.009 0.006 0.00921 0.00623 -12.288 0.0001802 160.5708
+"433 Eros (A898 PA)" "2026-Nov-13 06:22" 2461357.765277778 10.4 0.46 "" "" 264.76192 -26.02884 89.61183 5.233302 14.22 4.146 0.009 0.006 0.00921 0.00623 -12.288 0.0001802 160.5711

@@ -1,0 +1,293 @@
+"""JPL Horizons ephemeris queries with correct comet target resolution."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+import pandas as pd
+from astroquery.jplhorizons import Horizons
+
+QUANTITIES = "1,3,9,36,37,41"
+
+MAX_POINTS = 5000
+
+_AMBIGUOUS_MARKER = "Ambiguous target name"
+
+# 73P, 73P-C, 29P, 1P, 3I (interstellar), and provisional forms like P/2020 MK4
+_NUMBERED_COMET = re.compile(r"^\d+[PDI](-[A-Z]+)?$", re.IGNORECASE)
+_PROVISIONAL_COMET = re.compile(r"^[PCDXAI]/", re.IGNORECASE)
+_FRAGMENT_SUFFIX = re.compile(r"-[A-Z]+$", re.IGNORECASE)
+
+_STEP = re.compile(r"^(\d+)([smhd])$")
+_STEP_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One row of a Horizons "Ambiguous target name" table."""
+
+    record: str
+    epoch_year: int | None
+    designation: str
+    primary_desig: str | None
+    name: str | None
+
+
+class AmbiguousTarget(Exception):
+    """Horizons matched several records and we will not guess between them."""
+
+    def __init__(self, query: str, candidates: tuple[Candidate, ...]):
+        self.query = query
+        self.candidates = candidates
+        super().__init__(
+            f"{query!r} matches {len(candidates)} Horizons records; "
+            "choose one by record number."
+        )
+
+
+def looks_like_comet(designation: str) -> bool:
+    d = designation.strip()
+    return bool(_NUMBERED_COMET.match(d) or _PROVISIONAL_COMET.match(d))
+
+
+def has_fragment_suffix(designation: str) -> bool:
+    return bool(_FRAGMENT_SUFFIX.search(designation.strip()))
+
+
+def parse_ambiguity_table(message: str) -> tuple[Candidate, ...]:
+    """Parse the fixed-width candidate table out of a Horizons ambiguity error.
+
+    Column positions are derived from the run of dashes under the header, and
+    columns are identified by header text. Both observed layouts are handled:
+    the designation search puts ">MATCH DESIG<" third, the name search puts
+    ">MATCH NAME<" fourth.
+    """
+    lines = message.splitlines()
+
+    # The separator is runs of dashes split by spaces, e.g. "  ----  ------".
+    dash_idx = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if "-" in line and set(line.strip()) <= {"-", " "}
+        ),
+        None,
+    )
+    if dash_idx is None or dash_idx == 0:
+        return ()
+
+    spans = [(m.start(), m.end()) for m in re.finditer(r"-+", lines[dash_idx])]
+    header = lines[dash_idx - 1]
+
+    def cell(row: str, index: int) -> str:
+        start, end = spans[index]
+        # The final column holds free-text names that may run past the dashes.
+        return (row[start:] if index == len(spans) - 1 else row[start:end]).strip()
+
+    labels = [header[s:e].strip() for s, e in spans]
+    by_label = {label.upper(): i for i, label in enumerate(labels)}
+
+    match_idx = next(
+        (i for label, i in by_label.items() if label.startswith(">MATCH")), None
+    )
+    if match_idx is None:
+        return ()
+
+    record_idx = by_label.get("RECORD #")
+    epoch_idx = by_label.get("EPOCH-YR")
+    primary_idx = by_label.get("PRIMARY DESIG")
+    name_idx = by_label.get("NAME")
+
+    candidates = []
+    for row in lines[dash_idx + 1 :]:
+        if not row.strip():
+            continue
+        record = cell(row, record_idx) if record_idx is not None else ""
+        if not record.isdigit():
+            continue
+
+        # Asteroid records frequently have no epoch year.
+        epoch_raw = cell(row, epoch_idx) if epoch_idx is not None else ""
+        epoch_year = int(epoch_raw) if epoch_raw.isdigit() else None
+
+        candidates.append(
+            Candidate(
+                record=record,
+                epoch_year=epoch_year,
+                designation=cell(row, match_idx),
+                primary_desig=cell(row, primary_idx) if primary_idx is not None else None,
+                name=cell(row, name_idx) if name_idx is not None else None,
+            )
+        )
+
+    return tuple(candidates)
+
+
+def select_exact(
+    candidates: tuple[Candidate, ...], designation: str
+) -> tuple[Candidate, ...]:
+    """Keep only candidates whose match column equals the designation.
+
+    Horizons prefix-matches, so a query for "73P" also returns fragments
+    73P-A..73P-W, and "73P-B" also returns 73P-BA..73P-BY. Ranking the raw
+    table by epoch year therefore silently returns a fragment instead of the
+    comet that was asked for.
+    """
+    wanted = designation.strip().upper()
+    return tuple(c for c in candidates if c.designation.strip().upper() == wanted)
+
+
+def rank_by_epoch(
+    candidates: tuple[Candidate, ...], when: datetime
+) -> tuple[Candidate, ...]:
+    """Order candidates by apparition epoch closest to the observation date."""
+    target_year = when.year
+    return tuple(
+        sorted(
+            candidates,
+            key=lambda c: (
+                c.epoch_year is None,
+                abs((c.epoch_year or 0) - target_year),
+                -(c.epoch_year or 0),
+            ),
+        )
+    )
+
+
+def count_points(start: datetime, stop: datetime, step: str) -> int:
+    """Number of ephemeris rows a start/stop/step would produce."""
+    match = _STEP.match(step.strip())
+    if not match:
+        raise ValueError(f"step must look like '1m', '30s', '2h', '1d'; got {step!r}")
+    amount, unit = int(match.group(1)), match.group(2)
+    if amount <= 0:
+        raise ValueError(f"step must be positive; got {step!r}")
+    if stop < start:
+        raise ValueError("stop must not precede start")
+
+    span = (stop - start) / timedelta(seconds=amount * _STEP_SECONDS[unit])
+    return int(span) + 1
+
+
+def _comet_kwargs(designation: str) -> dict:
+    """Horizons flags that disambiguate comets.
+
+    These only apply to comets; Horizons rejects them for other body types.
+    `no_fragments` is what keeps a query for "73P" from returning 73P-BU, and
+    is deliberately not sent when the caller asked for a fragment by name.
+    """
+    if not looks_like_comet(designation):
+        return {}
+    kwargs = {"closest_apparition": True}
+    if not has_fragment_suffix(designation):
+        kwargs["no_fragments"] = True
+    return kwargs
+
+
+def _query(target: str, location: str, epochs: dict, id_type: str | None, **kwargs):
+    return Horizons(
+        id=target, location=location, epochs=epochs, id_type=id_type
+    ).ephemerides(quantities=QUANTITIES, **kwargs)
+
+
+def ephemeris(
+    designation: str,
+    obs_code: str,
+    start: datetime,
+    stop: datetime,
+    step: str,
+) -> pd.DataFrame:
+    """Fetch an ephemeris, resolving comet designations unambiguously.
+
+    Raises AmbiguousTarget when several records match exactly, so the caller
+    can present a choice rather than have one guessed for it.
+    """
+    points = count_points(start, stop, step)
+    if points > MAX_POINTS:
+        raise ValueError(
+            f"request would return {points} points, above the {MAX_POINTS} limit; "
+            "use a coarser step or a shorter range"
+        )
+
+    epochs = {
+        "start": start.strftime("%Y-%m-%d %H:%M"),
+        "stop": stop.strftime("%Y-%m-%d %H:%M"),
+        "step": step,
+    }
+    is_comet = looks_like_comet(designation)
+    id_type = "designation" if is_comet else None
+
+    try:
+        table = _query(
+            designation, obs_code, epochs, id_type, **_comet_kwargs(designation)
+        )
+    except ValueError as exc:
+        if _AMBIGUOUS_MARKER not in str(exc):
+            raise
+        exact = select_exact(parse_ambiguity_table(str(exc)), designation)
+        if len(exact) != 1:
+            raise AmbiguousTarget(designation, rank_by_epoch(exact, start)) from exc
+        # A single exact match is not a guess, so resolve it silently.
+        table = _query(exact[0].record, obs_code, epochs, None)
+
+    return normalize(table.to_pandas())
+
+
+def ephemeris_by_record(
+    record: str, obs_code: str, start: datetime, stop: datetime, step: str
+) -> pd.DataFrame:
+    """Fetch an ephemeris for a Horizons record number chosen from a candidate list."""
+    points = count_points(start, stop, step)
+    if points > MAX_POINTS:
+        raise ValueError(
+            f"request would return {points} points, above the {MAX_POINTS} limit"
+        )
+    epochs = {
+        "start": start.strftime("%Y-%m-%d %H:%M"),
+        "stop": stop.strftime("%Y-%m-%d %H:%M"),
+        "step": step,
+    }
+    return normalize(_query(record, obs_code, epochs, None).to_pandas())
+
+
+def normalize(raw: pd.DataFrame) -> pd.DataFrame:
+    """Reduce a Horizons table to the columns the viewer needs.
+
+    Magnitude column names depend on body type: asteroids report V, comets
+    report Tmag (total) and Nmag (nuclear). The error ellipse comes from
+    quantity 37 (SMAA/SMIA/Theta), not from the RA/Dec sigmas of quantity 36,
+    which describe an axis-aligned box rather than the real ellipse.
+    """
+    out = pd.DataFrame(
+        {
+            "time": raw["datetime_str"],
+            "ra_deg": raw["RA"],
+            "dec_deg": raw["DEC"],
+            "ra_rate": raw.get("RA_rate"),
+            "dec_rate": raw.get("DEC_rate"),
+            "smaa_arcsec": raw["SMAA_3sigma"],
+            "smia_arcsec": raw["SMIA_3sigma"],
+            "theta_deg": raw["Theta_3sigma"],
+            "ra_3sigma": raw.get("RA_3sigma"),
+            "dec_3sigma": raw.get("DEC_3sigma"),
+        }
+    )
+
+    if "targetname" in raw.columns and len(raw):
+        out.attrs["targetname"] = str(raw["targetname"].iloc[0])
+
+    for column, kind in (("V", "V"), ("Tmag", "T"), ("Nmag", "N")):
+        if column in raw.columns and raw[column].notna().any():
+            out["mag"] = raw[column]
+            out["mag_kind"] = kind
+            break
+    else:
+        out["mag"] = pd.NA
+        out["mag_kind"] = None
+
+    if "true_anom" in raw.columns:
+        out["true_anom_deg"] = raw["true_anom"]
+
+    return out
