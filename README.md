@@ -38,6 +38,22 @@ Pages are shareable: the query lives in the URL, e.g.
 `/?target=3I&obs=X05&start=2025-07-13%2001:00&stop=2025-07-13%2005:00&step=5m`.
 The JSON API is documented at `/api/docs`.
 
+## Public instance without any admin help (Cloudflare quick tunnel)
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+deploy/run_public.sh start     # prints the public https://…trycloudflare.com URL
+deploy/run_public.sh status
+deploy/run_public.sh stop
+```
+
+Needs only the `cloudflared` binary in `~/bin` (no account, no root, no open
+port). A supervisor restarts the server or the tunnel if either dies. Caveats:
+the URL changes whenever the tunnel restarts (the current one is in
+`~/.skyview/public_url`), Cloudflare offers quick tunnels without an uptime
+guarantee, and nothing restarts the supervisor if the host container itself
+restarts. Good for now; the container below is the long-term home.
+
 ## Deploying (container on epyc)
 
 SkyView runs as its own stateless container, built by CI.
