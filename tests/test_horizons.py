@@ -168,3 +168,66 @@ class TestNormalize:
     def test_carries_targetname(self):
         raw = Table.read(FIXTURES / "eph_comet_90000395.ecsv").to_pandas()
         assert "Schwassmann-Wachmann" in normalize(raw).attrs["targetname"]
+
+
+class TestTransitRow:
+    """Horizons drops a comma on the row where the target transits."""
+
+    def test_repaired_text_parses(self):
+        from astroquery.jplhorizons import Horizons
+
+        from skypath.horizons import repair_marker_columns
+
+        raw = fixture("raw_3I_transit.txt")
+        assert ", tm," in raw  # the recorded response really has the defect
+        fixed = repair_marker_columns(raw)
+        assert ", tm," not in fixed
+
+        class Response:
+            text = fixed
+
+            def raise_for_status(self):
+                pass
+
+        client = Horizons(id="3I", location="X05")
+        client.query_type = "ephemerides"
+        table = client._parse_result(Response())
+        assert len(table) == 7
+        transit = table[table["datetime_str"] == "2025-Jul-13 03:05"]
+        assert len(transit) == 1
+        assert transit["RA"][0] == pytest.approx(265.20768)
+        assert transit["lunar_presence"][0] == "m"
+
+    def test_untouched_when_no_defect(self):
+        from skypath.horizons import repair_marker_columns
+
+        raw = fixture("raw_3I_transit.txt")
+        clean = raw.replace(", tm,", ", ,m,")
+        assert repair_marker_columns(clean) == clean
+
+
+class TestEllipseOrientation:
+    """Theta is measured from the RA axis, not from north.
+
+    The RA and Dec 3-sigma extents Horizons reports separately (quantity 36)
+    are the projections of the 37 ellipse, so they pin down the orientation:
+    sigma_RA^2 = a^2 sin^2(PA) + b^2 cos^2(PA) for PA measured from north.
+    """
+
+    def test_pa_reproduces_ra_dec_sigmas(self):
+        import numpy as np
+
+        table = Table.read(FIXTURES / "eph_comet_90000395.ecsv", format="ascii.ecsv")
+        out = normalize(table.to_pandas())
+        pa = np.radians(out["pa_deg"].astype(float))
+        a, b = out["smaa_arcsec"].astype(float), out["smia_arcsec"].astype(float)
+        sig_ra = np.sqrt((a * np.sin(pa)) ** 2 + (b * np.cos(pa)) ** 2)
+        sig_dec = np.sqrt((a * np.cos(pa)) ** 2 + (b * np.sin(pa)) ** 2)
+        # Horizons rounds to 0.001", so allow a few thousandths.
+        assert np.allclose(sig_ra, out["ra_3sigma"].astype(float), atol=0.005)
+        assert np.allclose(sig_dec, out["dec_3sigma"].astype(float), atol=0.005)
+
+    def test_pa_range(self):
+        table = Table.read(FIXTURES / "eph_comet_90000395.ecsv", format="ascii.ecsv")
+        out = normalize(table.to_pandas())
+        assert ((out["pa_deg"] >= 0) & (out["pa_deg"] < 180)).all()

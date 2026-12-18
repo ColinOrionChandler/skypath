@@ -186,10 +186,46 @@ def _comet_kwargs(designation: str) -> dict:
     return kwargs
 
 
+def repair_marker_columns(text: str) -> str:
+    """Restore the comma Horizons drops when it writes a rise/transit/set marker.
+
+    Each CSV row normally carries two one-character flag fields after the JD,
+    solar presence and lunar presence (e.g. ", ,m,"). On the row where the
+    target transits, Horizons instead writes the two flags as one field
+    (", tm,"), so that row is one column short and astroquery cannot read the
+    table at all. Any range spanning a transit triggers this. The repaired row
+    keeps the lunar flag and drops the transit marker from the solar column.
+    """
+    start, end = text.find("$$SOE"), text.find("$$EOE")
+    if start < 0 or end < 0:
+        return text
+    header_line = text[:start].rstrip().splitlines()[-2]
+    expected = header_line.count(",")
+
+    rows = text[start + len("$$SOE") : end].split("\n")
+    fixed = []
+    for row in rows:
+        fields = row.split(",")
+        if (
+            row.strip()
+            and row.count(",") == expected - 1
+            and len(fields[2].strip()) == 2
+        ):
+            flags = fields[2].strip()
+            lunar = flags[1] if flags[1] in "mM" else " "
+            fields[2:3] = [" ", lunar]
+            row = ",".join(fields)
+        fixed.append(row)
+    return text[: start + len("$$SOE")] + "\n".join(fixed) + text[end:]
+
+
 def _query(target: str, location: str, epochs: dict, id_type: str | None, **kwargs):
-    return Horizons(
-        id=target, location=location, epochs=epochs, id_type=id_type
-    ).ephemerides(quantities=QUANTITIES, **kwargs)
+    client = Horizons(id=target, location=location, epochs=epochs, id_type=id_type)
+    response = client.ephemerides_async(quantities=QUANTITIES, **kwargs)
+    repaired = repair_marker_columns(response.text)
+    if repaired != response.text:
+        response._content = repaired.encode(response.encoding or "utf-8")
+    return client._parse_result(response)
 
 
 def ephemeris(
@@ -258,7 +294,8 @@ def normalize(raw: pd.DataFrame) -> pd.DataFrame:
     Magnitude column names depend on body type: asteroids report V, comets
     report Tmag (total) and Nmag (nuclear). The error ellipse comes from
     quantity 37 (SMAA/SMIA/Theta), not from the RA/Dec sigmas of quantity 36,
-    which describe an axis-aligned box rather than the real ellipse.
+    which describe an axis-aligned box rather than the real ellipse. Theta is
+    not a position angle; use the derived `pa_deg` column for plotting.
     """
     out = pd.DataFrame(
         {
@@ -274,6 +311,11 @@ def normalize(raw: pd.DataFrame) -> pd.DataFrame:
             "dec_3sigma": raw.get("DEC_3sigma"),
         }
     )
+
+    # Horizons measures Theta from the +RA (east) axis toward +Dec (north).
+    # Plotting tools, Aladin Lite included, want the astronomical position
+    # angle measured from north through east, so convert once here.
+    out["pa_deg"] = (90.0 - out["theta_deg"].astype(float)) % 180.0
 
     if "targetname" in raw.columns and len(raw):
         out.attrs["targetname"] = str(raw["targetname"].iloc[0])

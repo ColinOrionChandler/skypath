@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkyView: finder charts for comets and asteroids</title>
+<script src="https://aladin.cds.unistra.fr/AladinLite/api/v3/latest/aladin.js" charset="utf-8"></script>
+<style>
+  :root {
+    --bg: #0f1420; --panel: #161d2c; --line: #27324a; --text: #e6e9f0; --muted: #8b95ab;
+    --accent: #e055c8; --bad: #ff5a5a; --ok: #5ad19a; --warn: #ffb84d;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); display: grid;
+         grid-template-columns: 340px 1fr; height: 100vh; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); padding: 16px;
+          overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 18px; margin: 0; } h1 small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; margin-top: 2px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 6px 0 0; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { flex: 1; background: transparent; color: var(--muted); border: 1px solid var(--line);
+                 padding: 6px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .tabs button.on { background: var(--line); color: var(--text); }
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+  label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 3px; }
+  label.full { grid-column: 1 / -1; }
+  input, select { background: var(--bg); color: var(--text); border: 1px solid var(--line);
+                  border-radius: 5px; padding: 6px 7px; font-size: 13px; width: 100%; }
+  .hint { font-size: 11px; color: var(--muted); grid-column: 1 / -1; margin-top: -2px; }
+  button.go { grid-column: 1 / -1; background: var(--accent); color: #fff; border: 0; border-radius: 6px;
+              padding: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
+  button.go:disabled { opacity: .5; cursor: wait; }
+  #status { font-size: 12px; color: var(--muted); min-height: 1em; }
+  #status.err { color: var(--bad); }
+  .candidates button { display: block; width: 100%; text-align: left; background: var(--bg); color: var(--text);
+                       border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; margin-top: 4px;
+                       cursor: pointer; font-size: 12px; }
+  .candidates button:hover { border-color: var(--accent); }
+  .summary { font-size: 13px; line-height: 1.45; }
+  .summary b { color: var(--text); }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+  .pill.bad { background: rgba(255,90,90,.15); color: var(--bad); }
+  .pill.ok { background: rgba(90,209,154,.15); color: var(--ok); }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 3px 4px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; position: sticky; top: 0; background: var(--panel); }
+  tr.bad td { color: var(--bad); }
+  tr:hover td { background: rgba(255,255,255,.04); cursor: pointer; }
+  tr.sel td { background: rgba(224,85,200,.15); }
+  .tablewrap { flex-shrink: 0; max-height: 300px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+  main { position: relative; }
+  #aladin { position: absolute; inset: 0; }
+  #legend { position: absolute; left: 12px; bottom: 44px; background: rgba(15,20,32,.85); border: 1px solid var(--line);
+            border-radius: 6px; padding: 6px 9px; font-size: 11.5px; z-index: 50; line-height: 1.6; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  footer { font-size: 11px; color: var(--muted); margin-top: auto; line-height: 1.5; }
+  footer a { color: var(--muted); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>SkyView<small>Finder charts and bad-time lists for comets and asteroids</small></h1>
+
+  <div class="tabs">
+    <button id="tab-target" class="on" type="button">Target</button>
+    <button id="tab-field" type="button">Field search</button>
+  </div>
+
+  <form id="f-target">
+    <label class="full">Object
+      <input name="target" value="3I" placeholder="3I, 73P-C, P/2020 MK4, 433" required>
+    </label>
+    <div class="hint">Comets by designation (fragments with a suffix: 73P-C). Ambiguous names give you a list to pick from.</div>
+    <label>Observatory code<input name="obs" value="X05" placeholder="X05"></label>
+    <label>Step<input name="step" value="5m" placeholder="5m"></label>
+    <label>Start (UTC)<input name="start" value="2025-07-13 01:00"></label>
+    <label>Stop (UTC)<input name="stop" value="2025-07-13 05:00"></label>
+    <label>Flag stars brighter than G (blank = off)<input name="star_mag" type="number" step="0.5" value="12"></label>
+    <label>Mask radius at limit (″)<input name="star_radius" type="number" step="1" value="15"></label>
+    <div class="hint">Brighter stars get a larger mask (×10 per 5 mag, max ×20). The target's 3σ semi-major axis is added on top.</div>
+    <button class="go" type="submit">Plot track</button>
+  </form>
+
+  <form id="f-field" class="hidden">
+    <label>RA (deg)<input name="ra" value="265.23"></label>
+    <label>Dec (deg)<input name="dec" value="-18.45"></label>
+    <label>Radius (′)<input name="radius" value="10"></label>
+    <label>Observatory code<input name="obs" value="X05"></label>
+    <label class="full">Time (UTC)<input name="time" value="2025-07-13 03:00"></label>
+    <div class="hint">Lists every known asteroid and comet in the cone (IMCCE SkyBoT).</div>
+    <button class="go" type="submit">Search field</button>
+  </form>
+
+  <div id="status"></div>
+  <div id="candidates" class="candidates"></div>
+  <div id="summary" class="summary"></div>
+  <div id="tablebox" class="tablewrap hidden"><table id="table"></table></div>
+
+  <label>Background survey
+    <select id="survey">
+      <option value="P/DSS2/color">DSS2 color (all-sky)</option>
+      <option value="P/PanSTARRS/DR1/color-z-zg-g">Pan-STARRS DR1 (Dec &gt; −30°)</option>
+      <option value="P/DECaLS/DR5/color">DECaLS DR5</option>
+      <option value="P/2MASS/color">2MASS color</option>
+    </select>
+  </label>
+
+  <footer>
+    Ephemerides: JPL Horizons (quantities 1, 3, 9, 36, 37, 41). Uncertainty ellipses: 3σ SMAA/SMIA/θ.
+    Stars: Gaia DR3 (ESA archive). Field search: IMCCE SkyBoT. Sky: Aladin Lite (CDS).
+    <a href="/api/docs">API</a>
+  </footer>
+</aside>
+
+<main>
+  <div id="aladin"></div>
+  <div id="legend">
+    <div><span class="sw" style="background:#5ad19a"></span>track point, clear</div>
+    <div><span class="sw" style="background:#ff5a5a"></span>track point on a bright star</div>
+    <div><span class="sw" style="background:transparent;border:2px solid #e055c8"></span>3σ uncertainty ellipse</div>
+    <div><span class="sw" style="background:transparent;border:2px solid #ffb84d"></span>flagged star mask</div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const status = (msg, err = false) => { const el = $("#status"); el.textContent = msg; el.className = err ? "err" : ""; };
+  const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v)) ? "—" : Number(v).toFixed(d);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  let aladin, trackCat, ellipseLayer, starLayer, maskLayer, fieldCat;
+  let lastPoints = [];
+
+  A.init.then(() => {
+    aladin = A.aladin("#aladin", {
+      survey: $("#survey").value, fov: 0.25, target: "265.23 -18.45", cooFrame: "ICRS",
+      showReticle: true, showCooGridControl: true, showSimbadPointerControl: true,
+    });
+    resetLayers();
+    status("Ready.");
+    applyUrlParams();
+  }).catch((e) => status("Aladin failed to load: " + e, true));
+
+  function resetLayers() {
+    aladin.removeLayers?.();
+    starLayer = A.catalog({ name: "Bright stars", shape: "circle", color: "#ffb84d", sourceSize: 6 });
+    maskLayer = A.graphicOverlay({ name: "Star masks", color: "#ffb84d", lineWidth: 1 });
+    ellipseLayer = A.graphicOverlay({ name: "3σ ellipses", color: "#e055c8", lineWidth: 2 });
+    trackCat = A.catalog({ name: "Track", shape: "circle", sourceSize: 10, onClick: "showPopup" });
+    fieldCat = A.catalog({ name: "Field objects", shape: "square", color: "#5ab4ff", sourceSize: 12, onClick: "showPopup" });
+    [maskLayer, ellipseLayer].forEach((l) => aladin.addOverlay(l));
+    [starLayer, trackCat, fieldCat].forEach((l) => aladin.addCatalog(l));
+  }
+
+  $("#survey").addEventListener("change", (e) => aladin && aladin.setImageSurvey(e.target.value));
+
+  function switchTab(which) {
+    $("#tab-target").classList.toggle("on", which === "target");
+    $("#tab-field").classList.toggle("on", which === "field");
+    $("#f-target").classList.toggle("hidden", which !== "target");
+    $("#f-field").classList.toggle("hidden", which !== "field");
+  }
+  $("#tab-target").onclick = () => switchTab("target");
+  $("#tab-field").onclick = () => switchTab("field");
+
+  async function getJSON(url) {
+    const r = await fetch(url);
+    const body = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, body };
+  }
+
+  // ---------- target mode ----------
+  $("#f-target").addEventListener("submit", (e) => { e.preventDefault(); updateUrl(e.target); runTarget(); });
+
+  async function runTarget(record) {
+    const f = new FormData($("#f-target"));
+    const q = new URLSearchParams({ obs: f.get("obs"), start: f.get("start"), stop: f.get("stop"), step: f.get("step") });
+    if (record) q.set("record", record); else q.set("target", f.get("target"));
+    if (f.get("star_mag") === "") q.set("check_stars", "false");
+    else { q.set("star_mag", f.get("star_mag")); q.set("star_radius", f.get("star_radius")); }
+
+    const btn = $("#f-target .go"); btn.disabled = true;
+    $("#candidates").innerHTML = ""; $("#summary").innerHTML = "";
+    status("Querying Horizons" + (q.get("check_stars") === "false" ? "" : " and Gaia") + "…");
+    try {
+      const { ok, status: code, body } = await getJSON("/api/ephemeris?" + q);
+      if (code === 409 && body.error === "ambiguous") return showCandidates(body);
+      if (!ok) return status(body.detail || "Request failed (" + code + ")", true);
+      drawTrack(body);
+    } catch (err) {
+      status("Request failed: " + err, true);
+    } finally { btn.disabled = false; }
+  }
+
+  function showCandidates(body) {
+    status(body.candidates.length
+      ? "Several Horizons records match exactly. Pick one:"
+      : "Horizons found no exact match for that name. Try the full designation.", !body.candidates.length);
+    $("#candidates").innerHTML = body.candidates.map((c) =>
+      `<button type="button" data-rec="${esc(c.record)}">#${esc(c.record)} · ${esc(c.designation)}`
+      + `${c.epoch_year ? " · epoch " + c.epoch_year : ""}${c.name ? " · " + esc(c.name) : ""}</button>`).join("");
+    $("#candidates").querySelectorAll("button").forEach((b) => b.onclick = () => runTarget(b.dataset.rec));
+  }
+
+  function drawTrack(body) {
+    resetLayers();
+    const pts = body.points;
+    lastPoints = pts;
+    if (!pts.length) return status("Horizons returned no points for that range.", true);
+
+    const conflicts = body.conflicts || [];
+    const bad = new Set(conflicts.filter((c) => c.conflict).map((c) => c.time));
+
+    pts.forEach((p, i) => {
+      const isBad = bad.has(p.time);
+      const c = conflicts[i] || {};
+      const src = A.source(p.ra_deg, p.dec_deg, {
+        name: p.time,
+        "RA, Dec": `${fmt(p.ra_deg, 6)}, ${fmt(p.dec_deg, 6)}`,
+        "3σ ellipse": `${fmt(p.smaa_arcsec)}″ × ${fmt(p.smia_arcsec)}″, PA ${fmt(p.pa_deg, 1)}°`,
+        "Magnitude": p.mag === null ? "—" : `${fmt(p.mag)} (${p.mag_kind})`,
+        "Nearest star": c.star_mag === null || c.star_mag === undefined ? "—"
+          : `G=${fmt(c.star_mag)} at ${fmt(c.star_sep_arcsec, 1)}″ (needs ${fmt(c.clearance_arcsec, 1)}″)`,
+      }, { color: isBad ? "#ff5a5a" : "#5ad19a" });
+      trackCat.addSources([src]);
+
+      if (p.smaa_arcsec) {
+        // pa_deg is the SMAA position angle, north through east (Aladin's convention);
+        // Horizons' own Theta is measured from the RA axis and must not be used here.
+        ellipseLayer.add(A.ellipse(p.ra_deg, p.dec_deg, p.smaa_arcsec / 3600, p.smia_arcsec / 3600, p.pa_deg));
+      }
+    });
+
+    // Draw only the stars that matter (conflicting) plus everything bright in view.
+    (body.stars || []).forEach((s) => starLayer.addSources([A.source(s.ra_deg, s.dec_deg, { name: "G=" + fmt(s.mag) })]));
+    const seen = new Set();
+    conflicts.filter((c) => c.conflict).forEach((c) => {
+      const key = c.star_ra_deg + "," + c.star_dec_deg;
+      if (seen.has(key)) return; seen.add(key);
+      const r = (c.clearance_arcsec - (pts.find((p) => p.time === c.time)?.smaa_arcsec || 0)) / 3600;
+      maskLayer.add(A.circle(c.star_ra_deg, c.star_dec_deg, r));
+    });
+
+    // Fit the view to the track.
+    const ras = pts.map((p) => p.ra_deg), decs = pts.map((p) => p.dec_deg);
+    const ra0 = ras.reduce((a, b) => a + b) / ras.length, dec0 = decs.reduce((a, b) => a + b) / decs.length;
+    const span = Math.max((Math.max(...ras) - Math.min(...ras)) * Math.cos(dec0 * Math.PI / 180), Math.max(...decs) - Math.min(...decs));
+    aladin.gotoRaDec(ra0, dec0);
+    aladin.setFoV(Math.min(Math.max(span * 1.4, 2 / 60), 2));
+
+    renderSummary(body, bad);
+    renderTable(pts, conflicts);
+    status("Click a point or a table row for details.");
+  }
+
+  function renderSummary(body, bad) {
+    const n = body.points.length;
+    const p0 = body.points[0];
+    let html = `<b>${esc(body.targetname || body.target)}</b> from <b>${esc(body.obs)}</b><br>`
+      + `${n} points · ${esc(p0.time)} → ${esc(body.points[n - 1].time)} UTC<br>`
+      + `3σ ellipse ≈ ${fmt(p0.smaa_arcsec)}″ × ${fmt(p0.smia_arcsec)}″`
+      + (p0.mag !== null ? ` · ${p0.mag_kind}-mag ${fmt(p0.mag, 1)}` : "") + "<br>";
+    if (body.star_settings) {
+      html += bad.size
+        ? `<span class="pill bad">${bad.size} of ${n} times on a G&lt;${body.star_settings.mag_limit_G} star</span>`
+        : `<span class="pill ok">clear of G&lt;${body.star_settings.mag_limit_G} stars</span>`;
+      if (body.windows.length) {
+        html += "<h2>Times to avoid (UTC)</h2>" + body.windows.map((w) =>
+          `${esc(w.start)}${w.stop !== w.start ? " → " + esc(w.stop).slice(-5) : ""} · brightest G=${fmt(w.brightest_mag, 1)}`).join("<br>");
+      }
+    } else if (body.star_error) {
+      html += `<span class="pill bad">star check skipped: ${esc(body.star_error)}</span>`;
+    }
+    $("#summary").innerHTML = html;
+  }
+
+  function renderTable(pts, conflicts) {
+    const rows = pts.map((p, i) => {
+      const c = conflicts[i] || {};
+      return `<tr data-i="${i}" class="${c.conflict ? "bad" : ""}"><td>${esc(p.time.slice(-5))}</td>`
+        + `<td>${fmt(p.ra_deg, 4)}</td><td>${fmt(p.dec_deg, 4)}</td><td>${fmt(p.smaa_arcsec, 1)}</td>`
+        + `<td>${c.star_mag === null || c.star_mag === undefined ? "—" : fmt(c.star_mag, 1)}</td>`
+        + `<td>${c.star_sep_arcsec === null || c.star_sep_arcsec === undefined ? "—" : fmt(c.star_sep_arcsec, 0)}</td></tr>`;
+    });
+    $("#table").innerHTML = `<thead><tr><th>UTC</th><th>RA</th><th>Dec</th><th>3σ″</th><th>star G</th><th>sep″</th></tr></thead><tbody>${rows.join("")}</tbody>`;
+    $("#tablebox").classList.remove("hidden");
+    $("#table").querySelectorAll("tbody tr").forEach((tr) => tr.onclick = () => {
+      $("#table").querySelectorAll("tr.sel").forEach((x) => x.classList.remove("sel"));
+      tr.classList.add("sel");
+      const p = lastPoints[+tr.dataset.i];
+      aladin.gotoRaDec(p.ra_deg, p.dec_deg);
+    });
+  }
+
+  // ---------- shareable links ----------
+  // ?target=3I&obs=X05&start=...&stop=...&step=5m runs the query on load;
+  // ?mode=field&ra=..&dec=..&time=.. does the same for a field search.
+  function applyUrlParams() {
+    const q = new URLSearchParams(location.search);
+    if (![...q.keys()].length) return;
+    const mode = q.get("mode") === "field" ? "field" : "target";
+    switchTab(mode);
+    const form = $(mode === "field" ? "#f-field" : "#f-target");
+    for (const [k, v] of q) if (form.elements[k]) form.elements[k].value = v;
+    if (q.get("survey")) { $("#survey").value = q.get("survey"); aladin.setImageSurvey(q.get("survey")); }
+    form.requestSubmit();
+  }
+
+  function updateUrl(form, extra = {}) {
+    const q = new URLSearchParams({ ...Object.fromEntries(new FormData(form).entries()), ...extra });
+    history.replaceState(null, "", "?" + q);
+  }
+
+  // ---------- field mode ----------
+  $("#f-field").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    updateUrl(e.target, { mode: "field" });
+    const f = new FormData(e.target);
+    const q = new URLSearchParams(Object.fromEntries(f.entries()));
+    const btn = $("#f-field .go"); btn.disabled = true;
+    $("#candidates").innerHTML = ""; $("#summary").innerHTML = ""; $("#tablebox").classList.add("hidden");
+    status("Querying SkyBoT…");
+    try {
+      const { ok, status: code, body } = await getJSON("/api/field?" + q);
+      if (!ok) return status(body.detail || "Request failed (" + code + ")", true);
+      resetLayers();
+      const ra = +f.get("ra"), dec = +f.get("dec"), rad = +f.get("radius") / 60;
+      ellipseLayer.add(A.circle(ra, dec, rad, { color: "#5ab4ff" }));
+      body.objects.forEach((o) => fieldCat.addSources([A.source(o.ra_deg, o.dec_deg, {
+        name: o.name, "Class": o.dyn_class, "V": fmt(o.mag, 1), "Pos. unc.": fmt(o.posunc_arcsec, 1) + "″",
+      }, { color: o.is_comet ? "#e055c8" : "#5ab4ff" })]));
+      aladin.gotoRaDec(ra, dec); aladin.setFoV(rad * 2.4);
+      const comets = body.objects.filter((o) => o.is_comet).length;
+      $("#summary").innerHTML = `<b>${body.objects.length}</b> known objects in the cone (${comets} comets)`;
+      $("#table").innerHTML = `<thead><tr><th>Name</th><th>Class</th><th>V</th><th>dist″</th></tr></thead><tbody>`
+        + body.objects.map((o) => `<tr><td>${esc(o.name)}</td><td>${esc(o.dyn_class)}</td><td>${fmt(o.mag, 1)}</td><td>${fmt(o.centerdist_arcsec, 0)}</td></tr>`).join("") + "</tbody>";
+      $("#tablebox").classList.toggle("hidden", !body.objects.length);
+      status(body.objects.length ? "Click an object for details." : "No known objects in that cone.");
+    } catch (err) { status("Request failed: " + err, true); }
+    finally { btn.disabled = false; }
+  });
+})();
+</script>
+</body>
+</html>

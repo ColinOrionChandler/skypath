@@ -1,0 +1,13 @@
+# Code only; keep local tooling and caches out of the image.
+.git/
+.github/
+.claude/
+.pytest_cache/
+.ipynb_checkpoints/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.log
+.DS_Store

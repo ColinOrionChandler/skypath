@@ -9,10 +9,19 @@ from __future__ import annotations
 from datetime import datetime
 
 import astropy.units as u
+import numpy as np
 import pandas as pd
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
+import requests
 from astroquery.imcce import Skybot
+
+# astroquery 0.4.9 still sends SkyBoT queries to vo.imcce.fr, which returns
+# 403 since IMCCE moved the service, and its config only accepts the old URLs.
+# The new endpoint takes the same parameters and returns the same text, so we
+# build the payload and parse the reply with astroquery but send it ourselves.
+SKYBOT_URL = "https://ssp.imcce.fr/webservices/skybot/api/conesearch.php"
+TIMEOUT_S = 60
 
 MAX_RADIUS_ARCMIN = 60.0
 
@@ -55,11 +64,11 @@ def cone_search(
         )
 
     try:
-        table = Skybot.cone_search(
+        table = _skybot(
             SkyCoord(ra_deg * u.deg, dec_deg * u.deg),
             radius_arcmin * u.arcmin,
             Time(when),
-            location=obs_code,
+            obs_code,
         )
     except RuntimeError as exc:
         if "No solar system object was found" in str(exc):
@@ -69,6 +78,21 @@ def cone_search(
     return normalize(table.to_pandas())
 
 
+def _skybot(coord: SkyCoord, radius, epoch: Time, obs_code: str):
+    client = Skybot()
+    payload = client.cone_search_async(
+        coord, radius, epoch, location=obs_code, get_query_payload=True
+    )
+    response = requests.get(SKYBOT_URL, params=payload, timeout=TIMEOUT_S)
+    response.raise_for_status()
+    # The new endpoint answers an empty field with an empty body rather than
+    # the old "No solar system object was found" message.
+    if not response.text.strip() or "# Num" not in response.text:
+        raise RuntimeError("No solar system object was found in the requested FOV")
+    client._get_raw_response = False
+    return client._parse_result(response)
+
+
 def normalize(raw: pd.DataFrame) -> pd.DataFrame:
     """Reduce a SkyBoT table to the columns the viewer needs.
 
@@ -76,6 +100,7 @@ def normalize(raw: pd.DataFrame) -> pd.DataFrame:
     "MB>Outer", ...), which is what makes comets filterable in the UI.
     """
     dyn_class = raw["Type"].astype("string").fillna("")
+    is_comet = dyn_class.str.strip().str.casefold().str.startswith("comet").fillna(False).astype(bool)
     return pd.DataFrame(
         {
             "name": raw["Name"].astype("string").str.strip(),
@@ -83,8 +108,9 @@ def normalize(raw: pd.DataFrame) -> pd.DataFrame:
             "ra_deg": raw["RA"],
             "dec_deg": raw["DEC"],
             "dyn_class": dyn_class,
-            "is_comet": dyn_class.str.strip().str.casefold().str.startswith("comet"),
-            "mag": raw["V"],
+            "is_comet": is_comet,
+            # SkyBoT reports 0.0 for comets, meaning "no magnitude available".
+            "mag": raw["V"].where(~(is_comet & (raw["V"] == 0)), np.nan),
             "posunc_arcsec": raw["posunc"],
             "centerdist_arcsec": raw["centerdist"],
             "ra_rate": raw["RA_rate"],
