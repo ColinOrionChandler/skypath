@@ -58,6 +58,9 @@
   footer { font-size: 11px; color: var(--muted); margin-top: auto; line-height: 1.5; }
   footer a { color: var(--muted); }
   .hidden { display: none !important; }
+  #customSurveyBox { display: flex; gap: 6px; margin-top: 6px; }
+  #customSurveyBox input { flex: 1; min-width: 0; }
+  #customSurveyBox button { background: var(--line); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 0 10px; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -101,12 +104,40 @@
 
   <label>Background survey
     <select id="survey">
-      <option value="P/DSS2/color">DSS2 color (all-sky)</option>
-      <option value="P/PanSTARRS/DR1/color-z-zg-g">Pan-STARRS DR1 (Dec &gt; −30°)</option>
-      <option value="P/DECaLS/DR5/color">DECaLS DR5</option>
-      <option value="P/2MASS/color">2MASS color</option>
+      <optgroup label="Optical, all-sky">
+        <option value="CDS/P/DSS2/color">DSS2 color</option>
+        <option value="CDS/P/DSS2/red">DSS2 red</option>
+        <option value="CDS/P/Mellinger/color">Mellinger color (wide-field, low resolution)</option>
+      </optgroup>
+      <optgroup label="Optical, deep (partial sky)">
+        <option value="CDS/P/PanSTARRS/DR1/color-i-r-g">Pan-STARRS1 DR1 i/r/g (Dec &gt; −30°)</option>
+        <option value="CDS/P/PanSTARRS/DR1/color-z-zg-g">Pan-STARRS1 DR1 z/g (Dec &gt; −30°)</option>
+        <option value="CDS/P/DESI-Legacy-Surveys/DR10/color">DESI Legacy Surveys DR10 (|b| &gt; ~18°)</option>
+        <option value="CDS/P/Skymapper-color-IRG">SkyMapper i/r/g (south)</option>
+        <option value="CDS/P/DES-DR2/ColorIRG">DES DR2 i/r/g (DES footprint)</option>
+        <option value="CDS/P/SDSS9/color">SDSS9 color (SDSS footprint)</option>
+        <option value="CDS/P/ZTF/DR7/color">ZTF DR7 color (Dec &gt; −30°)</option>
+        <option value="CDS/P/DECaLS/DR5/color">DECaLS DR5 (older)</option>
+      </optgroup>
+      <optgroup label="Infrared and ultraviolet">
+        <option value="CDS/P/2MASS/color">2MASS J/H/K (all-sky)</option>
+        <option value="CDS/P/unWISE/color-W2-W1W2-W1">unWISE W1/W2 (all-sky)</option>
+        <option value="CDS/P/allWISE/color">AllWISE W1/W2/W4 (all-sky)</option>
+        <option value="CDS/P/VISTA/VVV/DR4/ColorJYZ">VISTA VVV J/Y/Z (Galactic bulge and disk)</option>
+        <option value="CDS/P/GALEXGR6_7/color">GALEX GR6/7 UV</option>
+      </optgroup>
+      <optgroup label="Small fields">
+        <option value="CDS/P/Rubin/FirstLook">Rubin First Look (a few fields only)</option>
+      </optgroup>
+      <option value="__custom">Other HiPS (enter an ID or URL)…</option>
     </select>
   </label>
+  <div id="customSurveyBox" class="hidden">
+    <input id="customSurvey" placeholder="e.g. CDS/P/HST/EPO or https://…/hips" spellcheck="false">
+    <button type="button" id="customSurveyGo">Load</button>
+  </div>
+  <p class="hint">Deep surveys are blank outside their footprint; switch to DSS2 or 2MASS if the sky goes empty. Browse more at
+    <a href="https://aladin.cds.unistra.fr/hips/list" target="_blank" rel="noopener">the CDS HiPS list</a>.</p>
 
   <footer>
     Ephemerides: JPL Horizons (quantities 1, 3, 9, 36, 37, 41). Uncertainty ellipses: 3σ SMAA/SMIA/θ.
@@ -156,7 +187,25 @@
     [starLayer, trackCat, fieldCat].forEach((l) => aladin.addCatalog(l));
   }
 
-  $("#survey").addEventListener("change", (e) => aladin && aladin.setImageSurvey(e.target.value));
+  let currentSurvey = $("#survey").value;
+  function setSurvey(id) {
+    if (!id) return;
+    if (id.startsWith("P/")) id = "CDS/" + id;  // links made before the IDs carried the CDS/ prefix
+    currentSurvey = id;
+    const opt = [...$("#survey").options].find((o) => o.value === id);
+    $("#survey").value = opt ? id : "__custom";
+    $("#customSurveyBox").classList.toggle("hidden", !!opt);
+    if (!opt) $("#customSurvey").value = id;
+    if (aladin) aladin.setImageSurvey(id);
+    const q = new URLSearchParams(location.search);
+    if ([...q.keys()].length) { q.set("survey", id); history.replaceState(null, "", "?" + q); }
+  }
+  $("#survey").addEventListener("change", (e) => {
+    if (e.target.value === "__custom") { $("#customSurveyBox").classList.remove("hidden"); $("#customSurvey").focus(); return; }
+    setSurvey(e.target.value);
+  });
+  $("#customSurveyGo").addEventListener("click", () => setSurvey($("#customSurvey").value.trim()));
+  $("#customSurvey").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); setSurvey(e.target.value.trim()); } });
 
   function switchTab(which) {
     $("#tab-target").classList.toggle("on", which === "target");
@@ -306,12 +355,12 @@
     switchTab(mode);
     const form = $(mode === "field" ? "#f-field" : "#f-target");
     for (const [k, v] of q) if (form.elements[k]) form.elements[k].value = v;
-    if (q.get("survey")) { $("#survey").value = q.get("survey"); aladin.setImageSurvey(q.get("survey")); }
+    if (q.get("survey")) setSurvey(q.get("survey"));
     form.requestSubmit();
   }
 
   function updateUrl(form, extra = {}) {
-    const q = new URLSearchParams({ ...Object.fromEntries(new FormData(form).entries()), ...extra });
+    const q = new URLSearchParams({ ...Object.fromEntries(new FormData(form).entries()), survey: currentSurvey, ...extra });
     history.replaceState(null, "", "?" + q);
   }
 
