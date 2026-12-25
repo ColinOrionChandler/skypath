@@ -1,7 +1,9 @@
 # SkyView web service: finder charts and bad-time lists for comets and asteroids.
 #
 # Built and published by .github/workflows/docker-publish.yml whenever a
-# vX.Y.Z tag is pushed; see "Deploying" in README.md. Stateless: no volumes.
+# vX.Y.Z tag is pushed; see "Deploying" in README.md. Needs no volumes: the
+# only state is a Gaia star-list cache under $HOME/.cache/skyview, which is
+# safe to lose on restart.
 FROM python:3.13-slim
 
 LABEL org.opencontainers.image.title="skyview" \

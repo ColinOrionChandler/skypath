@@ -58,6 +58,15 @@
   footer { font-size: 11px; color: var(--muted); margin-top: auto; line-height: 1.5; }
   footer a { color: var(--muted); }
   .hidden { display: none !important; }
+  fieldset { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px 8px;
+             display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin: 0; }
+  legend { font-size: 11px; color: var(--muted); padding: 0 4px; text-transform: uppercase; letter-spacing: .05em; }
+  .downloads { display: flex; gap: 6px; flex-wrap: wrap; }
+  .downloads a { font-size: 12px; color: var(--text); text-decoration: none; border: 1px solid var(--line);
+                 border-radius: 5px; padding: 4px 8px; }
+  .downloads a:hover { border-color: var(--accent); }
+  .pill.muted { background: rgba(139,149,171,.15); color: var(--muted); }
+  tr.unobs td { color: var(--muted); }
   #customSurveyBox { display: flex; gap: 6px; margin-top: 6px; }
   #customSurveyBox input { flex: 1; min-width: 0; }
   #customSurveyBox button { background: var(--line); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 0 10px; cursor: pointer; }
@@ -65,7 +74,7 @@
 </head>
 <body>
 <aside>
-  <h1>SkyView<small>Finder charts and bad-time lists for comets and asteroids</small></h1>
+  <h1>SkyView<small>When to observe a comet or asteroid, and what's in the way</small></h1>
 
   <div class="tabs">
     <button id="tab-target" class="on" type="button">Target</button>
@@ -81,10 +90,40 @@
     <label>Step<input name="step" value="5m" placeholder="5m"></label>
     <label>Start (UTC)<input name="start" value="2025-07-13 01:00"></label>
     <label>Stop (UTC)<input name="stop" value="2025-07-13 05:00"></label>
-    <label>Flag stars brighter than G (blank = off)<input name="star_mag" type="number" step="0.5" value="12"></label>
-    <label>Mask radius at limit (″)<input name="star_radius" type="number" step="1" value="15"></label>
-    <div class="hint">Brighter stars get a larger mask (×10 per 5 mag, max ×20). The target's 3σ semi-major axis is added on top.</div>
-    <button class="go" type="submit">Plot track</button>
+    <fieldset><legend>Bright stars</legend>
+      <label>Flag stars brighter than G (blank = off)<input name="star_mag" type="number" step="0.5" value="12"></label>
+      <label>Mask radius at limit (″)<input name="star_radius" type="number" step="1" value="15"></label>
+      <div class="hint">Brighter stars get a larger mask (×10 per 5 mag, max ×20). The target's 3σ semi-major axis is added on top.</div>
+    </fieldset>
+    <fieldset><legend>When it's observable</legend>
+      <label>Min altitude (°, blank = off)<input name="min_alt" type="number" step="1" value="30"></label>
+      <label>Min Moon distance (°, blank = off)<input name="min_moon" type="number" step="1" value="30"></label>
+      <label class="full">Brightest sky allowed
+        <select name="sky">
+          <option value="night">Dark (Sun below −18°)</option>
+          <option value="astronomical" selected>Astronomical twilight (Sun below −12°)</option>
+          <option value="nautical">Nautical twilight (Sun below −6°)</option>
+          <option value="civil">Civil twilight (Sun below 0°)</option>
+          <option value="any">Any, including daytime</option>
+        </select>
+      </label>
+      <div class="hint">From Horizons for this observatory. The Moon only counts while it is up. Geocentric (500) and space-based codes have no altitude, so those checks are skipped.</div>
+    </fieldset>
+    <fieldset><legend>Camera outline</legend>
+      <label class="full">Camera
+        <select name="camera">
+          <option value="">None</option>
+          <option value="lsstcam">Rubin LSSTCam (approximate chip layout)</option>
+          <option value="rect">Rectangle…</option>
+        </select>
+      </label>
+      <label class="camrect hidden">Width (′)<input name="cam_w" type="number" step="0.1" value="10"></label>
+      <label class="camrect hidden">Height (′)<input name="cam_h" type="number" step="0.1" value="10"></label>
+      <label class="camopt hidden">Centre on target at (UTC)<input name="cam_at" placeholder="first good time"></label>
+      <label class="camopt hidden">Rotation (°, N→E)<input name="cam_rot" type="number" step="1" value="0"></label>
+      <div class="hint camopt hidden">The camera stays fixed while the target moves, so you can see when it crosses a chip gap. LSSTCam geometry is approximate (published dimensions, not Rubin's obs_lsst).</div>
+    </fieldset>
+    <button class="go" type="submit">Plan</button>
   </form>
 
   <form id="f-field" class="hidden">
@@ -100,6 +139,11 @@
   <div id="status"></div>
   <div id="candidates" class="candidates"></div>
   <div id="summary" class="summary"></div>
+  <div id="downloads" class="downloads hidden">
+    <a id="dl-png" target="_blank" rel="noopener">Finder chart (PNG)</a>
+    <a id="dl-pdf" target="_blank" rel="noopener">Chart (PDF)</a>
+    <a id="dl-csv">Table (CSV)</a>
+  </div>
   <div id="tablebox" class="tablewrap hidden"><table id="table"></table></div>
 
   <label>Background survey
@@ -140,17 +184,20 @@
     <a href="https://aladin.cds.unistra.fr/hips/list" target="_blank" rel="noopener">the CDS HiPS list</a>.</p>
 
   <footer>
-    Ephemerides: JPL Horizons (quantities 1, 3, 9, 36, 37, 41). Uncertainty ellipses: 3σ SMAA/SMIA/θ.
-    Stars: Gaia DR3 (ESA archive). Field search: IMCCE SkyBoT. Sky: Aladin Lite (CDS).
-    <a href="/api/docs">API</a>
+    Ephemerides, altitude, twilight and Moon: JPL Horizons. Uncertainty ellipses: 3σ SMAA/SMIA/θ.
+    Stars: Gaia DR3 (ESA archive, CfA VizieR mirror). Field search: IMCCE SkyBoT. Sky: Aladin Lite;
+    chart backgrounds: CDS hips2fits. <a href="/api/docs">API</a> ·
+    Command line: <code>pip install git+https://github.com/ColinOrionChandler/skypath</code>, then <code>skyview --help</code>
   </footer>
 </aside>
 
 <main>
   <div id="aladin"></div>
   <div id="legend">
-    <div><span class="sw" style="background:#5ad19a"></span>track point, clear</div>
-    <div><span class="sw" style="background:#ff5a5a"></span>track point on a bright star</div>
+    <div><span class="sw" style="background:#5ad19a"></span>good: observable and clear of stars</div>
+    <div><span class="sw" style="background:#ff5a5a"></span>on a bright star</div>
+    <div><span class="sw" style="background:#8b95ab"></span>not observable (sky, altitude, Moon)</div>
+    <div id="legend-cam" class="hidden"><span class="sw" style="background:transparent;border:2px solid #e8c547;border-radius:0"></span>camera outline</div>
     <div><span class="sw" style="background:transparent;border:2px solid #e055c8"></span>3σ uncertainty ellipse</div>
     <div><span class="sw" style="background:transparent;border:2px solid #ffb84d"></span>flagged star mask</div>
   </div>
@@ -163,8 +210,11 @@
   const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v)) ? "—" : Number(v).toFixed(d);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-  let aladin, trackCat, ellipseLayer, starLayer, maskLayer, fieldCat;
+  // Aladin Lite v3 colours whole catalogues, not single sources, so each
+  // state gets its own layer.
+  let aladin, trackLayers, ellipseLayer, starLayer, maskLayer, fieldLayers, cameraLayer;
   let lastPoints = [];
+  let lastQuery = null;
 
   A.init.then(() => {
     aladin = A.aladin("#aladin", {
@@ -180,11 +230,15 @@
     aladin.removeLayers?.();
     starLayer = A.catalog({ name: "Bright stars", shape: "circle", color: "#ffb84d", sourceSize: 6 });
     maskLayer = A.graphicOverlay({ name: "Star masks", color: "#ffb84d", lineWidth: 1 });
+    cameraLayer = A.graphicOverlay({ name: "Camera", color: "#e8c547", lineWidth: 1 });
     ellipseLayer = A.graphicOverlay({ name: "3σ ellipses", color: "#e055c8", lineWidth: 2 });
-    trackCat = A.catalog({ name: "Track", shape: "circle", sourceSize: 10, onClick: "showPopup" });
-    fieldCat = A.catalog({ name: "Field objects", shape: "square", color: "#5ab4ff", sourceSize: 12, onClick: "showPopup" });
-    [maskLayer, ellipseLayer].forEach((l) => aladin.addOverlay(l));
-    [starLayer, trackCat, fieldCat].forEach((l) => aladin.addCatalog(l));
+    const track = (name, color) => A.catalog({ name, shape: "circle", color, sourceSize: 10, onClick: "showPopup" });
+    trackLayers = { good: track("Track: good", "#5ad19a"), star: track("Track: on a star", "#ff5a5a"),
+                    unobs: track("Track: not observable", "#8b95ab") };
+    const field = (name, color) => A.catalog({ name, shape: "square", color, sourceSize: 12, onClick: "showPopup" });
+    fieldLayers = { asteroid: field("Asteroids", "#5ab4ff"), comet: field("Comets", "#e055c8") };
+    [cameraLayer, maskLayer, ellipseLayer].forEach((l) => aladin.addOverlay(l));
+    [starLayer, ...Object.values(trackLayers), ...Object.values(fieldLayers)].forEach((l) => aladin.addCatalog(l));
   }
 
   let currentSurvey = $("#survey").value;
@@ -213,6 +267,12 @@
     $("#f-target").classList.toggle("hidden", which !== "target");
     $("#f-field").classList.toggle("hidden", which !== "field");
   }
+  function syncCameraFields() {
+    const cam = $("#f-target").elements.camera.value;
+    document.querySelectorAll(".camopt").forEach((el) => el.classList.toggle("hidden", !cam));
+    document.querySelectorAll(".camrect").forEach((el) => el.classList.toggle("hidden", cam !== "rect"));
+  }
+  $("#f-target").elements.camera.addEventListener("change", syncCameraFields);
   $("#tab-target").onclick = () => switchTab("target");
   $("#tab-field").onclick = () => switchTab("field");
 
@@ -231,9 +291,20 @@
     if (record) q.set("record", record); else q.set("target", f.get("target"));
     if (f.get("star_mag") === "") q.set("check_stars", "false");
     else { q.set("star_mag", f.get("star_mag")); q.set("star_radius", f.get("star_radius")); }
+    // A blank limit is sent as blank, which the server reads as "no limit".
+    q.set("sky", f.get("sky"));
+    q.set("min_alt", f.get("min_alt"));
+    q.set("min_moon", f.get("min_moon"));
+    if (f.get("camera")) {
+      q.set("camera", f.get("camera"));
+      if (f.get("camera") === "rect") { q.set("cam_w", f.get("cam_w")); q.set("cam_h", f.get("cam_h")); }
+      if (f.get("cam_at")) q.set("cam_at", f.get("cam_at"));
+      if (f.get("cam_rot")) q.set("cam_rot", f.get("cam_rot"));
+    }
+    lastQuery = q;
 
     const btn = $("#f-target .go"); btn.disabled = true;
-    $("#candidates").innerHTML = ""; $("#summary").innerHTML = "";
+    $("#candidates").innerHTML = ""; $("#summary").innerHTML = ""; $("#downloads").classList.add("hidden");
     status("Querying Horizons" + (q.get("check_stars") === "false" ? "" : " and Gaia") + "…");
     try {
       const { ok, status: code, body } = await getJSON("/api/ephemeris?" + q);
@@ -263,19 +334,29 @@
 
     const conflicts = body.conflicts || [];
     const bad = new Set(conflicts.filter((c) => c.conflict).map((c) => c.time));
+    const obs = body.observability || [];
+    const cam = body.camera ? body.camera.per_point : [];
 
     pts.forEach((p, i) => {
       const isBad = bad.has(p.time);
       const c = conflicts[i] || {};
+      const o = obs[i] || {};
+      const unobs = !isBad && o.good === false;
       const src = A.source(p.ra_deg, p.dec_deg, {
         name: p.time,
+        "Verdict": o.good ? "good" : (o.reasons || "—"),
+        "Altitude": p.alt_deg === null || p.alt_deg === undefined ? "—" : `${fmt(p.alt_deg, 1)}° (airmass ${fmt(p.airmass, 2)})`,
+        "Sky": p.sky || "—",
+        "Moon": p.moon_sep_deg === null || p.moon_sep_deg === undefined ? "—"
+          : `${fmt(p.moon_sep_deg, 0)}° away, ${fmt(p.moon_illum_pct, 0)}% lit, ${p.moon_up ? "up" : "down"}`,
         "RA, Dec": `${fmt(p.ra_deg, 6)}, ${fmt(p.dec_deg, 6)}`,
         "3σ ellipse": `${fmt(p.smaa_arcsec)}″ × ${fmt(p.smia_arcsec)}″, PA ${fmt(p.pa_deg, 1)}°`,
         "Magnitude": p.mag === null ? "—" : `${fmt(p.mag)} (${p.mag_kind})`,
         "Nearest star": c.star_mag === null || c.star_mag === undefined ? "—"
           : `G=${fmt(c.star_mag)} at ${fmt(c.star_sep_arcsec, 1)}″ (needs ${fmt(c.clearance_arcsec, 1)}″)`,
-      }, { color: isBad ? "#ff5a5a" : "#5ad19a" });
-      trackCat.addSources([src]);
+        ...(cam.length ? { "Detector": cam[i].detector ? `${cam[i].detector} (${fmt(cam[i].edge_arcsec, 0)}″ from edge)` : "gap / off camera" } : {}),
+      });
+      trackLayers[isBad ? "star" : unobs ? "unobs" : "good"].addSources([src]);
 
       if (p.smaa_arcsec) {
         // pa_deg is the SMAA position angle, north through east (Aladin's convention);
@@ -294,6 +375,13 @@
       maskLayer.add(A.circle(c.star_ra_deg, c.star_dec_deg, r));
     });
 
+    if (body.camera) {
+      body.camera.detectors.forEach((d) => cameraLayer.add(A.polygon(d.corners)));
+      const bp = body.camera.pointing;
+      cameraLayer.add(A.circle(bp.ra_deg, bp.dec_deg, 2 / 3600, { color: "#e8c547" }));
+    }
+    $("#legend-cam").classList.toggle("hidden", !body.camera);
+
     // Fit the view to the track.
     const ras = pts.map((p) => p.ra_deg), decs = pts.map((p) => p.dec_deg);
     const ra0 = ras.reduce((a, b) => a + b) / ras.length, dec0 = decs.reduce((a, b) => a + b) / decs.length;
@@ -302,8 +390,13 @@
     aladin.setFoV(Math.min(Math.max(span * 1.4, 2 / 60), 2));
 
     renderSummary(body, bad);
-    renderTable(pts, conflicts);
+    renderTable(pts, conflicts, obs, cam);
+    renderDownloads();
     status("Click a point or a table row for details.");
+  }
+
+  function span(w) {
+    return w.start === w.stop ? esc(w.start) : `${esc(w.start)} → ${esc(w.stop).slice(-5)}`;
   }
 
   function renderSummary(body, bad) {
@@ -312,30 +405,66 @@
     let html = `<b>${esc(body.targetname || body.target)}</b> from <b>${esc(body.obs)}</b><br>`
       + `${n} points · ${esc(p0.time)} → ${esc(body.points[n - 1].time)} UTC<br>`
       + `3σ ellipse ≈ ${fmt(p0.smaa_arcsec)}″ × ${fmt(p0.smia_arcsec)}″`
-      + (p0.mag !== null ? ` · ${p0.mag_kind}-mag ${fmt(p0.mag, 1)}` : "") + "<br>";
+      + (p0.mag !== null ? ` · ${p0.mag_kind}-mag ${fmt(p0.mag, 1)}` : "")
+      + (p0.moon_illum_pct !== null && p0.moon_illum_pct !== undefined ? ` · Moon ${fmt(p0.moon_illum_pct, 0)}% lit` : "") + "<br>";
+
+    const good = (body.observability || []).filter((o) => o.good).length;
+    html += good
+      ? `<span class="pill ok">good at ${good} of ${n} times</span> `
+      : `<span class="pill bad">no good times in this range</span> `;
     if (body.star_settings) {
       html += bad.size
-        ? `<span class="pill bad">${bad.size} of ${n} times on a G&lt;${body.star_settings.mag_limit_G} star</span>`
+        ? `<span class="pill bad">${bad.size} on a G&lt;${body.star_settings.mag_limit_G} star</span>`
         : `<span class="pill ok">clear of G&lt;${body.star_settings.mag_limit_G} stars</span>`;
-      if (body.windows.length) {
-        html += "<h2>Times to avoid (UTC)</h2>" + body.windows.map((w) =>
-          `${esc(w.start)}${w.stop !== w.start ? " → " + esc(w.stop).slice(-5) : ""} · brightest G=${fmt(w.brightest_mag, 1)}`).join("<br>");
-      }
     } else if (body.star_error) {
-      html += `<span class="pill bad">star check skipped: ${esc(body.star_error)}</span>`;
+      html += `<span class="pill muted">star check skipped: ${esc(body.star_error)}</span>`;
+    }
+    if (p0.alt_deg === null || p0.alt_deg === undefined) {
+      html += `<br><span class="pill muted">no altitude for this observatory code; altitude and twilight not checked</span>`;
+    }
+    if ((body.good_windows || []).length) {
+      html += "<h2>Good times (UTC)</h2>" + body.good_windows.map((w) =>
+        `${span(w)} · ${w.steps} step${w.steps === 1 ? "" : "s"}`).join("<br>");
+    }
+    if ((body.windows || []).length) {
+      html += "<h2>On a bright star (UTC)</h2>" + body.windows.map((w) =>
+        `${span(w)} · brightest G=${fmt(w.brightest_mag, 1)}`).join("<br>");
+    }
+    if (body.camera) {
+      const per = body.camera.per_point, on = per.filter((x) => x.detector).length;
+      const gaps = body.points.filter((_, i) => !per[i].detector).map((p) => p.time.slice(-5));
+      html += `<h2>${esc(body.camera.label)}</h2>Centred at ${fmt(body.camera.pointing.ra_deg, 4)}, ${fmt(body.camera.pointing.dec_deg, 4)}`
+        + `, rotation ${fmt(body.camera.pointing.rot_deg, 0)}°<br>On a detector at ${on} of ${n} times`
+        + (gaps.length ? `; in a gap or off the camera at ${gaps.length > 8 ? gaps.slice(0, 8).join(", ") + ", …" : gaps.join(", ")}` : "");
     }
     $("#summary").innerHTML = html;
   }
 
-  function renderTable(pts, conflicts) {
+  function renderDownloads() {
+    if (!lastQuery) return;
+    const q = new URLSearchParams(lastQuery);
+    const chartQ = new URLSearchParams(q);
+    if (currentSurvey && !/^https?:/.test(currentSurvey)) chartQ.set("survey", currentSurvey);
+    $("#dl-png").href = "/api/chart.png?" + chartQ;
+    $("#dl-pdf").href = "/api/chart.pdf?" + chartQ;
+    $("#dl-csv").href = "/api/ephemeris.csv?" + q;
+    $("#downloads").classList.remove("hidden");
+  }
+
+  function renderTable(pts, conflicts, obs = [], cam = []) {
+    const skyShort = { night: "dark", astronomical: "astro", nautical: "naut", civil: "civil", day: "day" };
     const rows = pts.map((p, i) => {
-      const c = conflicts[i] || {};
-      return `<tr data-i="${i}" class="${c.conflict ? "bad" : ""}"><td>${esc(p.time.slice(-5))}</td>`
-        + `<td>${fmt(p.ra_deg, 4)}</td><td>${fmt(p.dec_deg, 4)}</td><td>${fmt(p.smaa_arcsec, 1)}</td>`
+      const c = conflicts[i] || {}, o = obs[i] || {};
+      const cls = c.conflict ? "bad" : (o.good === false ? "unobs" : "");
+      return `<tr data-i="${i}" class="${cls}" title="${esc(o.reasons || "")}"><td>${esc(p.time.slice(-5))}</td>`
+        + `<td>${fmt(p.alt_deg, 0)}</td><td>${esc(skyShort[p.sky] || "—")}</td><td>${fmt(p.moon_sep_deg, 0)}</td>`
         + `<td>${c.star_mag === null || c.star_mag === undefined ? "—" : fmt(c.star_mag, 1)}</td>`
-        + `<td>${c.star_sep_arcsec === null || c.star_sep_arcsec === undefined ? "—" : fmt(c.star_sep_arcsec, 0)}</td></tr>`;
+        + `<td>${c.star_sep_arcsec === null || c.star_sep_arcsec === undefined ? "—" : fmt(c.star_sep_arcsec, 0)}</td>`
+        + (cam.length ? `<td>${cam[i].detector ? esc(cam[i].detector.replace("_", " ")) : "gap"}</td>` : "")
+        + `<td>${o.good ? "✓" : "✗"}</td></tr>`;
     });
-    $("#table").innerHTML = `<thead><tr><th>UTC</th><th>RA</th><th>Dec</th><th>3σ″</th><th>star G</th><th>sep″</th></tr></thead><tbody>${rows.join("")}</tbody>`;
+    $("#table").innerHTML = `<thead><tr><th>UTC</th><th>alt°</th><th>sky</th><th>moon°</th><th>star G</th><th>sep″</th>`
+      + (cam.length ? "<th>chip</th>" : "") + `<th>ok</th></tr></thead><tbody>${rows.join("")}</tbody>`;
     $("#tablebox").classList.remove("hidden");
     $("#table").querySelectorAll("tbody tr").forEach((tr) => tr.onclick = () => {
       $("#table").querySelectorAll("tr.sel").forEach((x) => x.classList.remove("sel"));
@@ -355,6 +484,7 @@
     switchTab(mode);
     const form = $(mode === "field" ? "#f-field" : "#f-target");
     for (const [k, v] of q) if (form.elements[k]) form.elements[k].value = v;
+    syncCameraFields();
     if (q.get("survey")) setSurvey(q.get("survey"));
     form.requestSubmit();
   }
@@ -372,6 +502,7 @@
     const q = new URLSearchParams(Object.fromEntries(f.entries()));
     const btn = $("#f-field .go"); btn.disabled = true;
     $("#candidates").innerHTML = ""; $("#summary").innerHTML = ""; $("#tablebox").classList.add("hidden");
+    $("#downloads").classList.add("hidden");
     status("Querying SkyBoT…");
     try {
       const { ok, status: code, body } = await getJSON("/api/field?" + q);
@@ -379,9 +510,9 @@
       resetLayers();
       const ra = +f.get("ra"), dec = +f.get("dec"), rad = +f.get("radius") / 60;
       ellipseLayer.add(A.circle(ra, dec, rad, { color: "#5ab4ff" }));
-      body.objects.forEach((o) => fieldCat.addSources([A.source(o.ra_deg, o.dec_deg, {
+      body.objects.forEach((o) => fieldLayers[o.is_comet ? "comet" : "asteroid"].addSources([A.source(o.ra_deg, o.dec_deg, {
         name: o.name, "Class": o.dyn_class, "V": fmt(o.mag, 1), "Pos. unc.": fmt(o.posunc_arcsec, 1) + "″",
-      }, { color: o.is_comet ? "#e055c8" : "#5ab4ff" })]));
+      })]));
       aladin.gotoRaDec(ra, dec); aladin.setFoV(rad * 2.4);
       const comets = body.objects.filter((o) => o.is_comet).length;
       $("#summary").innerHTML = `<b>${body.objects.length}</b> known objects in the cone (${comets} comets)`;
