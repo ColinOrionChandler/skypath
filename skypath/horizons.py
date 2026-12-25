@@ -9,7 +9,12 @@ from datetime import datetime, timedelta
 import pandas as pd
 from astroquery.jplhorizons import Horizons
 
-QUANTITIES = "1,3,9,36,37,41"
+# 1 RA/Dec, 3 rates, 4 az/el, 8 airmass, 9 magnitude, 23 solar elongation,
+# 25 Moon distance + illumination, 36/37 positional uncertainty, 41 true anomaly.
+QUANTITIES = "1,3,4,8,9,23,25,36,37,41"
+
+# Horizons' solar-presence flag, as a word.
+SUN_FLAGS = {"*": "day", "C": "civil", "N": "nautical", "A": "astronomical", " ": "night", "": "night"}
 
 MAX_POINTS = 5000
 
@@ -190,11 +195,11 @@ def repair_marker_columns(text: str) -> str:
     """Restore the comma Horizons drops when it writes a rise/transit/set marker.
 
     Each CSV row normally carries two one-character flag fields after the JD,
-    solar presence and lunar presence (e.g. ", ,m,"). On the row where the
-    target transits, Horizons instead writes the two flags as one field
-    (", tm,"), so that row is one column short and astroquery cannot read the
-    table at all. Any range spanning a transit triggers this. The repaired row
-    keeps the lunar flag and drops the transit marker from the solar column.
+    solar presence and lunar presence (e.g. ", ,m," or ",A, ,"). When the
+    target rises, transits or sets, Horizons writes the marker (r, t or s) in
+    place of the comma between them (", tm," or ",Ar ,"), so that row is one
+    column short and astroquery cannot read the table at all. The repaired
+    row keeps both flags and drops the marker.
     """
     start, end = text.find("$$SOE"), text.find("$$EOE")
     if start < 0 or end < 0:
@@ -209,11 +214,12 @@ def repair_marker_columns(text: str) -> str:
         if (
             row.strip()
             and row.count(",") == expected - 1
-            and len(fields[2].strip()) == 2
+            and len(fields) > 2
+            and len(fields[2]) == 3
+            and fields[2][1] in "rtse"
         ):
-            flags = fields[2].strip()
-            lunar = flags[1] if flags[1] in "mM" else " "
-            fields[2:3] = [" ", lunar]
+            flags = fields[2]
+            fields[2:3] = [flags[0], flags[2]]
             row = ",".join(fields)
         fixed.append(row)
     return text[: start + len("$$SOE")] + "\n".join(fixed) + text[end:]
@@ -331,5 +337,30 @@ def normalize(raw: pd.DataFrame) -> pd.DataFrame:
 
     if "true_anom" in raw.columns:
         out["true_anom_deg"] = raw["true_anom"]
+
+    # Observability (quantities 4, 8, 23, 25 and the solar/lunar flags). A
+    # geocentric or space-based observer has no altitude; those stay NaN.
+    def num(column):
+        if column not in raw.columns:
+            return pd.Series(float("nan"), index=raw.index)
+        values = pd.to_numeric(pd.Series(raw[column]).astype("string").str.strip(), errors="coerce")
+        return values.astype("float64")  # plain floats, NaN for missing (not pandas' nullable Float64)
+
+    out["alt_deg"] = num("EL")
+    out["az_deg"] = num("AZ")
+    airmass = num("airmass")
+    out["airmass"] = airmass.where(airmass < 99.0)  # Horizons writes 999 below the horizon
+    out["sun_elong_deg"] = num("elong")
+    out["moon_sep_deg"] = num("lunar_elong")
+    out["moon_illum_pct"] = num("lunar_illum")
+    if "solar_presence" in raw.columns:
+        flags = pd.Series(raw["solar_presence"]).astype("string").fillna("").str.strip()
+        out["sky"] = flags.map(lambda f: SUN_FLAGS.get(f, "night")).astype(object)
+    else:
+        out["sky"] = None
+    if "lunar_presence" in raw.columns:
+        out["moon_up"] = pd.Series(raw["lunar_presence"]).astype("string").fillna("").str.strip().isin(["m", "M"])
+    else:
+        out["moon_up"] = None
 
     return out

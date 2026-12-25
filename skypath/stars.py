@@ -22,6 +22,11 @@ ESA_GAIA_TAP = "https://gea.esac.esa.int/tap-server/tap"
 CFA_VIZIER_TSV = "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv"
 GAIA_DR3_VIZIER = "I/355/gaiadr3"
 TIMEOUT_S = 60
+CFA_TIMEOUT_S = 120  # the mirror is slow (~35 s for a small box in Dec 2026) but often the only one up
+
+# Gaia DR3 does not change, so star lists are cached on disk by query box.
+# Set SKYVIEW_CACHE to move the cache, or to "off" to disable it.
+CACHE_ENV = "SKYVIEW_CACHE"
 
 DEFAULT_MAG_LIMIT = 12.0
 DEFAULT_RADIUS_ARCSEC = 15.0
@@ -85,10 +90,43 @@ def query_bright_stars(
             f"track spans more than {MAX_BOX_DEG} deg; use a shorter time range"
         )
     ra, dec = centre.ra.deg, centre.dec.deg
-    try:
-        return _query_esa(ra, dec, width_deg, height_deg, mag_limit)
-    except Exception:  # noqa: BLE001 - any ESA failure falls through to the mirror
-        return _query_cfa(ra, dec, width_deg, height_deg, mag_limit)
+    cache = _cache_path(ra, dec, width_deg, height_deg, mag_limit)
+    if cache is not None and cache.exists():
+        return pd.read_csv(cache)
+    errors = []
+    for label, name in (("ESA Gaia archive", "_query_esa"), ("CfA VizieR mirror", "_query_cfa")):
+        try:
+            found = globals()[name](ra, dec, width_deg, height_deg, mag_limit)
+        except Exception as exc:  # noqa: BLE001 - try the next source
+            errors.append(f"{label}: {type(exc).__name__}")
+            continue
+        if cache is not None:
+            try:
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                tmp = cache.with_suffix(".tmp")
+                found.to_csv(tmp, index=False)
+                tmp.replace(cache)
+            except OSError:
+                pass  # a read-only home directory should not break the check
+        return found
+    raise StarCatalogUnavailable("Gaia DR3 could not be reached (" + "; ".join(errors) + ")")
+
+
+class StarCatalogUnavailable(RuntimeError):
+    """Every Gaia source failed; the caller should carry on without the star check."""
+
+
+def _cache_path(ra, dec, width, height, mag_limit):
+    import hashlib
+    import os
+    import pathlib
+
+    root = os.environ.get(CACHE_ENV, "")
+    if root.lower() == "off":
+        return None
+    base = pathlib.Path(root) if root else pathlib.Path.home() / ".cache" / "skyview" / "gaia"
+    key = f"{ra:.6f},{dec:.6f},{width:.6f},{height:.6f},{float(mag_limit):.2f}"
+    return base / (hashlib.sha1(key.encode()).hexdigest()[:20] + ".csv")
 
 
 def _query_esa(ra, dec, width, height, mag_limit) -> pd.DataFrame:
@@ -138,7 +176,7 @@ def _query_cfa(ra, dec, width, height, mag_limit) -> pd.DataFrame:
         "-out.max": "unlimited",
         "-out.form": "|",
     }
-    response = requests.get(CFA_VIZIER_TSV, params=params, timeout=TIMEOUT_S)
+    response = requests.get(CFA_VIZIER_TSV, params=params, timeout=CFA_TIMEOUT_S)
     response.raise_for_status()
     return parse_vizier_tsv(response.text)
 

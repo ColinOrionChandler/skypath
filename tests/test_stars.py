@@ -103,3 +103,41 @@ deg|deg|mag
     out = stars.parse_vizier_tsv(text)
     assert len(out) == 1
     assert out["mag"].iloc[0] == pytest.approx(10.967679)
+
+
+class TestSourcesAndCache:
+    BOX = (stars.SkyCoord(265.2 * stars.u.deg, -18.46 * stars.u.deg), 0.2, 0.1, 16.0)
+    FOUND = pd.DataFrame({"ra_deg": [265.2], "dec_deg": [-18.46], "mag": [12.5]})
+
+    def test_falls_back_to_mirror(self, monkeypatch):
+        def esa_down(*_):
+            raise RuntimeError("503")
+
+        monkeypatch.setattr(stars, "_query_esa", esa_down)
+        monkeypatch.setattr(stars, "_query_cfa", lambda *_: self.FOUND)
+        assert len(stars.query_bright_stars(*self.BOX)) == 1
+
+    def test_all_sources_down_raises_unavailable(self, monkeypatch):
+        def down(*_):
+            raise TimeoutError
+
+        monkeypatch.setattr(stars, "_query_esa", down)
+        monkeypatch.setattr(stars, "_query_cfa", down)
+        with pytest.raises(stars.StarCatalogUnavailable, match="ESA Gaia archive: TimeoutError; CfA VizieR mirror: TimeoutError"):
+            stars.query_bright_stars(*self.BOX)
+
+    def test_second_identical_query_uses_cache(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(stars, "_query_esa", lambda *a: calls.append(a) or self.FOUND)
+        first = stars.query_bright_stars(*self.BOX)
+        second = stars.query_bright_stars(*self.BOX)
+        assert len(calls) == 1
+        pd.testing.assert_frame_equal(first, second)
+
+    def test_cache_can_be_turned_off(self, monkeypatch):
+        monkeypatch.setenv("SKYVIEW_CACHE", "off")
+        calls = []
+        monkeypatch.setattr(stars, "_query_esa", lambda *a: calls.append(a) or self.FOUND)
+        stars.query_bright_stars(*self.BOX)
+        stars.query_bright_stars(*self.BOX)
+        assert len(calls) == 2

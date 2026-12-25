@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 from datetime import datetime
 
+import pandas as pd
 import pytest
 from astropy.table import Table
 
@@ -231,3 +232,70 @@ class TestEllipseOrientation:
         table = Table.read(FIXTURES / "eph_comet_90000395.ecsv", format="ascii.ecsv")
         out = normalize(table.to_pandas())
         assert ((out["pa_deg"] >= 0) & (out["pa_deg"] < 180)).all()
+
+
+def _parse_fixture(name: str):
+    """Run a recorded Horizons response through the same path as a live query."""
+    from astroquery.jplhorizons import Horizons
+
+    from skypath.horizons import normalize, repair_marker_columns
+
+    class Response:
+        text = repair_marker_columns(fixture(name))
+
+        def raise_for_status(self):
+            pass
+
+    client = Horizons(id="3I", location="X05")
+    client.query_type = "ephemerides"
+    return normalize(client._parse_result(Response()).to_pandas())
+
+
+class TestObservabilityColumns:
+    """3I from X05, 2025-07-12 22:00 to 07-13 11:00 UT every 20 min (recorded 2026-12-25)."""
+
+    def test_whole_night_parses_including_transit_and_set_rows(self):
+        raw = fixture("raw_3I_night.txt")
+        assert ", tm," in raw and ", sm," in raw  # the recorded response has both markers
+        track = _parse_fixture("raw_3I_night.txt")
+        assert len(track) == 40
+
+    def test_twilight_sequence_from_solar_flag(self):
+        track = _parse_fixture("raw_3I_night.txt").set_index("time")
+        assert track.loc["2025-Jul-12 22:00", "sky"] == "day"
+        assert track.loc["2025-Jul-12 22:20", "sky"] == "civil"
+        assert track.loc["2025-Jul-12 22:40", "sky"] == "nautical"
+        assert track.loc["2025-Jul-12 23:00", "sky"] == "astronomical"
+        assert track.loc["2025-Jul-13 03:20", "sky"] == "night"  # the transit row keeps its flag
+        assert track.loc["2025-Jul-13 11:00", "sky"] == "nautical"
+
+    def test_altitude_airmass_and_moon(self):
+        track = _parse_fixture("raw_3I_night.txt").set_index("time")
+        assert track.loc["2025-Jul-13 03:00", "alt_deg"] == pytest.approx(78.226296)
+        assert track.loc["2025-Jul-13 03:00", "airmass"] == pytest.approx(1.021)
+        assert pd.isna(track.loc["2025-Jul-13 10:00", "airmass"])  # 999 below the horizon
+        assert track.loc["2025-Jul-13 03:00", "moon_sep_deg"] == pytest.approx(53.9)
+        assert track.loc["2025-Jul-13 03:00", "moon_illum_pct"] > 90
+        assert not track.loc["2025-Jul-12 23:00", "moon_up"]
+        assert track.loc["2025-Jul-13 00:00", "moon_up"]
+
+
+class TestMarkerRepair:
+    HEADER = (" Date__(UT)__HR:MN, Date_________JDUT, , , R.A._(ICRF), DEC_(ICRF),\n"
+              "*****\n$$SOE\n{row}\n$$EOE\n")
+
+    @pytest.mark.parametrize(
+        "row, sun, moon",
+        [
+            (" 2025-Jul-13 03:05, 2460869.628472222, tm,   265.20768,  -18.45,", " ", "m"),
+            (" 2025-Jul-13 10:00, 2460869.916666667,As ,   265.03289,  -18.43,", "A", " "),
+            (" 2025-Jul-12 23:00, 2460869.458333333,*rm,   265.31083,  -18.46,", "*", "m"),
+        ],
+    )
+    def test_marker_in_twilight_or_daylight_keeps_both_flags(self, row, sun, moon):
+        from skypath.horizons import repair_marker_columns
+
+        fixed = repair_marker_columns(self.HEADER.format(row=row))
+        fields = fixed.split("$$SOE\n")[1].split("\n")[0].split(",")
+        assert fields[2] == sun and fields[3] == moon
+        assert fixed.count(",") == self.HEADER.format(row=row).count(",") + 1
